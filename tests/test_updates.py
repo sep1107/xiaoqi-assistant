@@ -80,7 +80,17 @@ class UpdateTests(unittest.TestCase):
         self.assertNotIn("private", self.event("update_error", "retry")[0])
         self.updates.request("update_download", "two")
         self.event("update_error", "two")
-        self.assertEqual(self.fetch.call_count, 2)
+        self.assertEqual(self.fetch.call_count, 4)
+
+    def test_transient_errors_restart_from_zero_before_streaming(self):
+        manifest = json.dumps(self.release).encode()
+        self.fetch.side_effect = [OSError(), manifest[:-2], manifest, self.apk[:-1], self.apk]
+        self.check()
+        self.updates.request("update_download", "fresh")
+        chunks = [base64.b64decode(self.event("update_chunk", "fresh")[0]) for _ in range(3)]
+        self.event("update_done", "fresh")
+        self.assertEqual(b"".join(chunks), self.apk)
+        self.assertEqual(self.fetch.call_count, 5)
 
     def test_busy_and_disconnect(self):
         started, resume = threading.Event(), threading.Event()

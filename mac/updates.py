@@ -28,7 +28,7 @@ class _ReleaseRedirect(HTTPRedirectHandler):
 
 
 def _fetch(url, limit, closed):
-    deadline = time.monotonic() + 40
+    deadline = time.monotonic() + 20
     req = Request(url, headers={"User-Agent": "xiaoqi-assistant"})
     data = bytearray()
     with build_opener(_ReleaseRedirect()).open(req, timeout=10) as response:
@@ -42,6 +42,26 @@ def _fetch(url, limit, closed):
             if len(data) > limit:
                 raise ValueError
     raise TimeoutError
+
+
+def _verified(url, size, closed, digest=None):
+    """Retry a fresh GET after a dropped or incomplete response. Never forward failed bytes."""
+    for attempt in range(3):
+        try:
+            data = _fetch(url, size, closed)
+            if digest is None:
+                return _release(data)
+            if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError
+            return data
+        except HTTPError as exc:
+            if exc.code < 500 or attempt == 2:
+                raise
+        except (OSError, ValueError, KeyError, TypeError):
+            if attempt == 2:
+                raise
+        if closed.wait(0.25 * (attempt + 1)):
+            raise TimeoutError
 
 
 def _release(data):
@@ -85,14 +105,12 @@ class Updates:
         try:
             checked, self.checked = self.checked, None
             if slot and kind == "update_check":
-                self.checked = _release(_fetch(_LATEST, 512 * 1024, self.closed))
+                self.checked = _verified(_LATEST, 512 * 1024, self.closed)
                 fields = self.checked[1]
                 reply, text = "update_info", ""
             elif slot and kind == "update_download" and checked:
                 url, info = checked
-                apk = _fetch(url, info["size"], self.closed)
-                if len(apk) != info["size"] or hashlib.sha256(apk).hexdigest() != info["sha256"]:
-                    raise ValueError
+                apk = _verified(url, info["size"], self.closed, info["sha256"])
                 for pos in range(0, len(apk), _CHUNK):
                     chunk = base64.b64encode(apk[pos:pos + _CHUNK]).decode("ascii")
                     if self.closed.is_set() or self.emit("update_chunk", ident, chunk) is False:

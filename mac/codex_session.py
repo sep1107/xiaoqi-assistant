@@ -142,7 +142,7 @@ class CodexSession:
         )
         self._buf = bytearray()
         self._rpc("initialize", capabilities={"experimentalApi": True},
-                  clientInfo={"name": "s1voice", "title": "小柒助手", "version": "0.8.0"})
+                  clientInfo={"name": "s1voice", "title": "小柒助手", "version": "0.8.1"})
         self._send(method="initialized")
         account = self._rpc("account/read", refreshToken=False)
         if account.get("requiresOpenaiAuth") and not account.get("account"):
