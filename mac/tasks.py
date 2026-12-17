@@ -242,6 +242,8 @@ class TaskBoard:
             self._enqueue(task, send, task.chat.path, task.title,
                           lambda show: self._continue(task, text, show))
         elif self.agents and address(text)[0] == "antigravity":
+            with self.lock:
+                task.agent = "antigravity"
             # Never queue an explicitly named agent behind an unrelated inbox turn.
             def select(update):
                 choice = self.agents.choose(text)

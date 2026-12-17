@@ -479,7 +479,7 @@ class BridgeAndHookTests(unittest.TestCase):
 
         class StubBridge:
             def choose(self, text):
-                return choice if "反重力" in text else None
+                return None if "未知" in text else choice
 
             def run(self, chosen, text, on_text, approval, *, on_conversation=None, task_number=None):
                 if "拒绝" in text:
@@ -505,6 +505,18 @@ class BridgeAndHookTests(unittest.TestCase):
             self.assertTrue(done.wait(2))
             self.assertEqual(events[-1][0], expected_kind)
             self.assertIn(expected_phase, board.status("latest"))
+        done1 = threading.Event()
+        events1 = []
+        board.submit("3", "嗯谷歌助手检查笔记",
+                     lambda k, _i, m: (events1.append((k, m)), done1.set() if k in ("done", "error") else None) or True)
+        self.assertTrue(done1.wait(2))
+        self.assertEqual(events1[-1][0], "done")
+        self.assertEqual(board.center()["tasks"][0]["agent"], "antigravity")
+
+        done2 = threading.Event()
+        board.submit("4", "嗯谷歌助手打开未知项目", lambda k, _i, _m: done2.set() if k in ("done", "error") else True)
+        self.assertTrue(done2.wait(2))
+        self.assertEqual(board.center()["tasks"][0]["agent"], "antigravity")
         codex.run.assert_not_called()
 
 

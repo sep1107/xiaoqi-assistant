@@ -141,13 +141,22 @@ class ContinueTest(unittest.TestCase):
         projects = ["小柒助手","Obsidian"]
         self.assertEqual(direct_project("小柒助手项目检查目录",projects),"小柒助手")
         self.assertEqual(direct_project("小柒助手，查看黑曜石笔记",projects),"Obsidian")
+        self.assertEqual(direct_project("嗯，小柒助手，查看黑曜石笔记",projects),"Obsidian")
         self.assertIsNone(direct_project("小柒助手，今天天气怎样",projects))
         self.assertIsNone(address("介绍一下反重力能做什么")[0])
+        self.assertIsNone(address("请帮我介绍一下谷歌助手是什么")[0])
         self.assertEqual(address("小七助手，交给反重力查笔记")[0],"antigravity")
+        self.assertEqual(address("嗯谷歌助手整理一下我的收集箱里小红书的内容"),
+                         ("antigravity","整理一下我的收集箱里小红书的内容"))
+        self.assertEqual(address("呃，请帮我用 Google 助手整理收集箱"),
+                         ("antigravity","整理收集箱"))
+        self.assertEqual(address("小柒，麻烦你帮我交给反重力助手查笔记"),
+                         ("antigravity","查笔记"))
         self.assertEqual(address("用 Codex 看收集箱")[0],"codex")
         self.assertEqual(address("交给谷歌助手，继续二号任务"),("antigravity","继续二号任务"))
-        for bad in ("范仲立茶看收集箱","让反正你帮我总结笔记","交给反众力继续二号任","好杰克查看收集箱"):
-            with self.assertRaises(ValueError):
+        for bad in ("范仲立茶看收集箱","让反正你帮我总结笔记","交给反众力继续二号任","好杰克查看收集箱",
+                    "反正力听得到我说话吗","嗯，用反正立查看笔记","交给古歌助手整理收集箱","谷歌驻守检查代码"):
+            with self.assertRaises(ValueError, msg=bad):
                 address(bad)
         bridge = AntigravityBridge(self.root, Mock(side_effect=AssertionError),projects_dir=self.root)
         self.assertIsNone(bridge.choose("讨论反重力有哪些功能"))
