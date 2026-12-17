@@ -495,6 +495,40 @@ class BridgeAndHookTests(unittest.TestCase):
         self.assertEqual(self._run_gate(call), {"decision": "allow"})
         self.assertFalse(active.exists())
 
+    def test_pending_s1_approval_does_not_consume_turn_budget(self):
+        import antigravity
+        self._beat()
+        conv = self._conversation()
+        path = self.brain_dir / conv["id"] / ".system_generated/logs/transcript_full.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text("")
+        start = time.monotonic()
+        def rpc(req):
+            if req["action"] == "create":
+                return conv
+            if req["action"] == "send":
+                return {"id": conv["id"], "turn": req["turn"]}
+            if time.monotonic() - start > 1.25:
+                with path.open("a") as fp:
+                    fp.write(json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "完成"}) + "\n")
+                return conv
+            return self._conversation(state={"runState": "RUN_STATE_RUNNING"})
+        def approvals(_c, _a, _d, pending, _t):
+            if time.monotonic() - start < 1.2:
+                pending["x"] = None
+            else:
+                pending.clear()
+            return False
+        self.bridge._sidecar_rpc = rpc
+        self.bridge._poll_approvals = approvals
+        old = antigravity._TIMEOUT
+        antigravity._TIMEOUT = 1.6
+        try:
+            out = self.bridge.run(self.bridge.choose("反重力查看收集箱"), "验证", Mock(), None)
+        finally:
+            antigravity._TIMEOUT = old
+        self.assertTrue(out.endswith("完成"))
+
     def test_taskboard_dispatches_antigravity_without_calling_codex_and_tracks_denial(self):
         choice = Choice("ag-obs", "Obsidian", self.vault, "检查测试", "【Antigravity · Obsidian】检查测试")
 

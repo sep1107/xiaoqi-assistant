@@ -16,6 +16,7 @@ from approvals import ApprovalDenied, ONCE, TIMEOUT
 from routing import ALIASES as _ALIASES, address, short_title, sidebar_title
 
 _TIMEOUT = 300
+_APPROVAL_PAUSE = 600  # Extra seconds granted while S1 approval cards are pending.
 _DENIED = "有操作未获授权，已拒绝。"
 _ID_RE = re.compile(r"^[0-9a-fA-F-]{8,64}$")
 _CONFIG_PROJECTS = Path.home() / ".gemini/config/projects"
@@ -408,6 +409,8 @@ class AntigravityBridge:
         idle_since = None
         final = ""
         poll_at = 0.0
+        last = time.monotonic()
+        paused = 0.0
         try:
             receipt = self._sidecar_rpc({"action": "send", "conversationId": conv_id,
                                          "projectId": project, "turn": turn,
@@ -418,6 +421,15 @@ class AntigravityBridge:
                 on_conversation(conv_id)
             while True:
                 now = time.monotonic()
+                # Time spent waiting for S1 approval does not count toward the turn budget.
+                if pending and paused < _APPROVAL_PAUSE:
+                    step = min(now - last, _APPROVAL_PAUSE - paused)
+                    paused += step
+                    deadline += step
+                    if int(paused) // 5 != int(paused - step) // 5:
+                        guard = dict(guard, expires=time.time() + deadline - now)
+                        _atomic_write(active_file, guard)
+                last = now
                 if now >= deadline:
                     raise TimeoutError("Antigravity 响应超时，执行结果未知，未自动重发。")
                 if self._poll_approvals(conv_id, approval, deadline, pending, turn):
