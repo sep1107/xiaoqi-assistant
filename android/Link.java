@@ -36,10 +36,18 @@ final class Link {
     }
 
     boolean send(String type, String value) {
-        return send(type, value, 0, "", "");
+        return send(type, value, 0, "", "", null);
+    }
+
+    boolean sendDraft(String value, int number, String text) {
+        return send("send", value, number, "", "", text);
     }
 
     boolean send(String type, String value, int number, String before, String known) {
+        return send(type, value, number, before, known, null);
+    }
+
+    private boolean send(String type, String value, int number, String before, String known, String text) {
         BlockingQueue<String> q = outbound;
         if (q == null) return false;
         if (!"history".equals(type) && !"center".equals(type) && !"detail".equals(type))
@@ -49,6 +57,7 @@ final class Link {
             if (number != 0) packet.put("number", number);
             if (!before.isEmpty()) packet.put("before", before);
             if (!known.isEmpty()) packet.put("known", known);
+            if (text != null) packet.put("text", text);
             if (q.offer(packet.toString())) return true;
         } catch (JSONException ignored) {}
         asyncDisconnect(socket);

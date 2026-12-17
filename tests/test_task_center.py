@@ -117,3 +117,36 @@ class TaskCenterTests(unittest.TestCase):
         self.assertEqual(self.agents.run.call_args.kwargs, {"conversation_id": "ag-chat"})
         self.assertEqual(self.agents.run.call_args.args[1], "用两句话概括")
         self.assertFalse(self.codex.mock_calls)
+
+    def test_archive_removes_stale_or_archives_live_chats_preserving_sequence(self):
+        import json, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "task-chats.json"
+            self.board.history = store
+            self.board.tasks[3] = Task(3, phase="可续聊", finished=time.monotonic(),
+                                       chat=Chat("antigravity", "ag", str(self.root), "abcde123"))
+            self.board.tasks[4] = Task(4, phase="执行中", finished=0)
+            self.board.sequence = self.board.latest = 4
+            self.agents._transcript_path.return_value = None
+            self.agents.archive_chat.return_value = "removed"
+            self.codex.archive_chat.return_value = "archived"
+
+            for bad in (0, -1, 99, 4):
+                with self.assertRaises(RuntimeError):
+                    self.board.archive(bad)
+
+            self.assertIn("已移除", self.board.archive(2))
+            self.assertNotIn(2, self.board.tasks)
+            self.assertIn("已移除", self.board.archive(3))
+            self.agents.archive_chat.assert_called_once()
+            self.assertTrue(self.agents.archive_chat.call_args.kwargs["missing"])
+            self.assertIn("已归档", self.board.archive(1))
+            self.codex.archive_chat.assert_called_once_with(self.chat)
+
+            self.board.tasks[4].finished = time.monotonic()
+            self.board.archive(4)
+            self.assertEqual(self.board.tasks, {})
+            self.assertIsNone(self.board.latest)
+            self.assertEqual(self.board.sequence, 4)
+            saved = json.loads(store.read_text(encoding="utf-8"))
+            self.assertEqual((saved["sequence"], saved["latest"], saved["chats"]), (4, None, {}))

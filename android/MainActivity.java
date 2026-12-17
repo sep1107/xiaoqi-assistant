@@ -2,6 +2,7 @@ package io.github.sep1107.s1voice;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.media.*;
@@ -19,10 +20,11 @@ public final class MainActivity extends Activity implements Link.Listener {
     private Link link;
     private ApprovalView approvals;
     private AppUpdater updater;
-    private boolean supportsUpdates;
+    private AlertDialog archiveDialog;
+    private boolean supportsUpdates, supportsArchive, supportsEdit;
 
     boolean updateAllowed() {
-        return canReview() && replyId.isEmpty() && !approvals.pending();
+        return canReview() && replyId.isEmpty() && archiveId.isEmpty() && !approvals.pending();
     }
     private boolean online, active, keysReady;
     private ServiceConnection keys;
@@ -91,7 +93,7 @@ public final class MainActivity extends Activity implements Link.Listener {
     private boolean center, supportsSync, paging;
     private String singleProject="";
     private String selectedName = "小柒助手";
-    private String historyId = "", centerId = "", detailId = "", headTag = "", fetching = "";
+    private String historyId = "", centerId = "", detailId = "", archiveId = "", headTag = "", fetching = "";
     private String replyId = "", sendingId = "", liveQuestion = "", liveAnswer = "";
     private long requestedAt;
     private final Runnable tick = new Runnable() {
@@ -152,7 +154,16 @@ public final class MainActivity extends Activity implements Link.Listener {
             else if (selected>0) openChat(0,"小柒助手");
             else { timeline.tag=""; updateNow(); }
         });
+        view.archive.setOnClickListener(v -> {
+            int target = center ? detailNumber : selected;
+            if (target > 0) confirmArchive(target);
+        });
         view.tasks.setOnItemClickListener((parent,row,pos,key) -> openJob(view.job(pos)));
+        view.tasks.setOnItemLongClickListener((parent,row,pos,key) -> {
+            JSONObject item = view.job(pos);
+            if (item != null && item.optInt("number") > 0) confirmArchive(item.optInt("number"));
+            return true;
+        });
         view.older.setOnClickListener(v -> {
             if (center || !online || !historyId.isEmpty() || !"IDLE".equals(state)) return;
             if (!timeline.before.isEmpty()) history(timeline.before,true);
@@ -169,10 +180,54 @@ public final class MainActivity extends Activity implements Link.Listener {
 
     @Override public void onBackPressed() {
         if (approvals.showing()) approvals.reject();
+        else if ("REVIEW".equals(state) && view.transcript.isFocusableInTouchMode()) {
+            view.lockDraftEditor();
+            view.status.setText("已收起编辑 · 短按发送，M 键取消");
+        }
         else if (detailNumber>0) showCenter();
         else if (center) openChat(selected,selectedName);
         else if (selected>0 && "IDLE".equals(state)) openChat(0,"小柒助手");
         else super.onBackPressed();
+    }
+
+    private void closeArchiveDialog() {
+        if (archiveDialog != null) {
+            archiveDialog.dismiss();
+            archiveDialog = null;
+        }
+    }
+
+    private void confirmArchive(int number) {
+        if (number <= 0 || approvals.showing() || !"IDLE".equals(state)) return;
+        if (!online) { view.status.setText("请先连接 Mac"); return; }
+        if (!supportsArchive) { view.status.setText("请先更新 Mac 桥接"); return; }
+        if (!archiveId.isEmpty()) { view.status.setText("上一项操作尚未完成，请稍候"); return; }
+        JSONObject item = view.findJob(number);
+        if (item != null && !item.optBoolean("finished", true)) {
+            view.status.setText("任务还在处理中，结束后才能归档");
+            return;
+        }
+        boolean hasChat = item != null ? item.optBoolean("chat") : (!center && selected == number);
+        closeArchiveDialog();
+        String label = String.format(java.util.Locale.ROOT, "%03d", number);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle((hasChat ? "归档任务 " : "移除任务 ") + label + "？")
+                .setMessage(hasChat ? "将归档 Mac 上的原聊天，并从录音笔任务列表收起。"
+                        : "这条记录没有可用的原聊天，将从录音笔列表移除。")
+                .setPositiveButton(hasChat ? "归档" : "移除", (d, w) -> {
+                    if (!online || !supportsArchive || !"IDLE".equals(state) || !archiveId.isEmpty()) return;
+                    archiveId = request("archive", number, "", "");
+                    if (!archiveId.isEmpty()) {
+                        view.status.setText(hasChat ? "正在归档任务…" : "正在移除记录…");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        }
+        archiveDialog = dialog;
+        dialog.show();
     }
 
     private void updateNow() {
@@ -237,7 +292,7 @@ public final class MainActivity extends Activity implements Link.Listener {
         detailNumber=0;
         detailId="";
         view.page(true,false);
-        show("IDLE",online?"点任务查看详情或继续聊天":"离线 · 仅显示上次列表");
+        show("IDLE",online?"点任务查看 · 长按已结束项归档或移除":"离线 · 仅显示上次列表");
         updateNow();
         Log.i(TAG,"page center 0");
     }
@@ -438,14 +493,22 @@ public final class MainActivity extends Activity implements Link.Listener {
                 break;
             case "REVIEW":
                 if (SystemClock.uptimeMillis()-downAt >= 600) {
-                    show("REVIEW", "短按发送，M 键取消");
-                } else if ((recordingTarget==0 || supportsSync) && link.send("send",id,recordingTarget,"","")) {
-                    replyId = sendingId = id;
-                    liveQuestion = view.transcript.getText().toString();
-                    liveAnswer = id = "";
-                    view.notice("");
-                    show("SENDING", "已确认，正在等待 Codex");
-                } else cancel("未发送，连接已断开");
+                    show("REVIEW", "短按发送，点文字可改字，M 键取消");
+                } else {
+                    String edited = view.transcript.getText().toString().trim();
+                    if (edited.isEmpty()) {
+                        show("REVIEW", "文字不能为空 · 点击补充或按 M 取消");
+                    } else if ((recordingTarget==0 || supportsSync)
+                            && (supportsEdit ? link.sendDraft(id, recordingTarget, edited)
+                                             : link.send("send", id, recordingTarget, "", ""))) {
+                        view.lockDraftEditor();
+                        replyId = sendingId = id;
+                        liveQuestion = edited;
+                        liveAnswer = id = "";
+                        view.notice("");
+                        show("SENDING", "已确认，正在等待回复");
+                    } else cancel("未发送，连接已断开");
+                }
                 break;
         }
     }
@@ -516,6 +579,9 @@ public final class MainActivity extends Activity implements Link.Listener {
                 view.connected(true, msg.optString("link")+" 已连接");
                 supportsSync=msg.optInt("sync")==1;
                 supportsUpdates=msg.optInt("updates")==1;
+                supportsArchive=msg.optInt("archive")==1;
+                supportsEdit=msg.optInt("edit")==1;
+                view.allowDraftEdit=supportsEdit;
                 String project=msg.optBoolean("inbox",true) ? "" : text;
                 if (!project.equals(singleProject)) {
                     singleProject=project;
@@ -547,9 +613,29 @@ public final class MainActivity extends Activity implements Link.Listener {
                 view.showJobs(list,count);
                 if (center && detailNumber==0) {
                     view.status.setText(list.length()==0 ? "暂无任务" :
-                            (count>0 ? count+" 项进行中 · 点击查看" : "点任务查看详情或继续聊天"));
+                            (count>0 ? count+" 项进行中 · 点击查看" : "点任务查看 · 长按已结束项归档或移除"));
                     Log.i(TAG,"page tasks "+list.length());
                 }
+                return;
+            }
+            if ("archived".equals(type) || "archive_error".equals(type)) {
+                if (!incoming.equals(archiveId)) return;
+                archiveId="";
+                int n=msg.optInt("number",-1);
+                if ("archived".equals(type)) {
+                    view.removeJob(n);
+                    if (selected==n) {
+                        selected=0;
+                        selectedName="小柒助手";
+                        historyId=replyId=liveAnswer=liveQuestion="";
+                        timeline.reset();
+                        view.select(0,selectedName);
+                        if (!center) chatHeading();
+                    }
+                    if (detailNumber==n) showCenter();
+                    loadCenter();
+                }
+                view.status.setText(text);
                 return;
             }
             if ("detail".equals(type)) {
@@ -581,7 +667,7 @@ public final class MainActivity extends Activity implements Link.Listener {
                     if (!"FINALIZING".equals(state)) break;
                     if (text.trim().isEmpty()) { cancel("没听清，请重新按住说话"); break; }
                     view.transcript.setText(text);
-                    show("REVIEW", "请核对 · 短按发送，M 键取消");
+                    show("REVIEW", supportsEdit ? "请核对 · 短按发送，点文字可改字" : "请核对 · 短按发送，M 键取消");
                     break;
                 case "error": cancel(text); break;
             }
@@ -591,7 +677,9 @@ public final class MainActivity extends Activity implements Link.Listener {
     @Override public void whenIdle(Runnable switchLink) {
         ui.post(() -> {
             if (!isDestroyed() && online && "IDLE".equals(state) && held.isEmpty()
-                    && replyId.isEmpty() && !updater.busy() && !approvals.pending()) switchLink.run();
+                    && replyId.isEmpty() && archiveId.isEmpty()
+                    && (archiveDialog == null || !archiveDialog.isShowing())
+                    && !updater.busy() && !approvals.pending()) switchLink.run();
         });
     }
 
@@ -600,9 +688,10 @@ public final class MainActivity extends Activity implements Link.Listener {
             if (isDestroyed()) return;
             view.connected(false, reason);
             if (!online) return;
+            closeArchiveDialog();
             updater.cancel();
-            online = supportsSync = false;
-            historyId=centerId=detailId=sendingId="";
+            online = supportsSync = supportsArchive = supportsEdit = false;
+            historyId=centerId=detailId=archiveId=sendingId="";
             if (!center && selected==0) view.sync.setText("离线");
             approvals.clear();
             if (!replyId.isEmpty()) {
@@ -623,6 +712,7 @@ public final class MainActivity extends Activity implements Link.Listener {
     }
     @Override protected void onPause() {
         active = false;
+        closeArchiveDialog();
         updater.cancel();
         ui.removeCallbacks(tick);
         approvals.refresh();
@@ -631,5 +721,5 @@ public final class MainActivity extends Activity implements Link.Listener {
         if (!"IDLE".equals(state)) cancel("已暂停输入");
         super.onPause();
     }
-    @Override protected void onDestroy() { ui.removeCallbacks(tick); approvals.clear(); link.close(); super.onDestroy(); }
+    @Override protected void onDestroy() { closeArchiveDialog(); ui.removeCallbacks(tick); approvals.clear(); link.close(); super.onDestroy(); }
 }

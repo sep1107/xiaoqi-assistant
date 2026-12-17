@@ -64,3 +64,13 @@ class DraftTest(unittest.TestCase):
     def test_bad_pcm(self):
         with self.assertRaises(ValueError):
             self.accept("pcm", "YQ==")
+
+    def test_edited_override_and_validation(self):
+        self.assertIsNone(self.draft.accept("send", self.ident, self.emit, override="过早提交"))
+        self.accept("end")
+        self.assertIsNone(self.draft.accept("send", self.ident, self.emit, override="   "))
+        self.emit.assert_called_with("error", self.ident, "文字不能为空，请补充内容或取消。")
+        self.assertIsNone(self.draft.accept("send", self.ident, self.emit, override="字" * 2001))
+        self.assertEqual(self.draft.accept("send", self.ident, self.emit, override="  反重力查看项目  "),
+                         "反重力查看项目")
+        self.assertIsNone(self.draft.accept("send", self.ident, self.emit, override="重复提交"))

@@ -36,7 +36,7 @@ class Draft:
         self.audio = None
         self.size = 0
 
-    def accept(self, kind, value, emit):
+    def accept(self, kind, value, emit, override=None):
         if kind == "begin":
             self.reset()
             self.id = str(uuid.UUID(value))
@@ -59,7 +59,17 @@ class Draft:
             self.audio = None
             emit("final", self.id, self.text)
         elif kind == "send" and self.audio is None and self.text:
-            text = self.text
+            if override is not None:
+                if not isinstance(override, str) or len(override) > 2000:
+                    emit("error", self.id, "修改后的文字过长或格式无效。")
+                    return
+                candidate = override.strip()
+                if not candidate:
+                    emit("error", self.id, "文字不能为空，请补充内容或取消。")
+                    return
+                text = candidate
+            else:
+                text = self.text
             self.reset()
             return text
 
@@ -181,13 +191,14 @@ class Peer(socketserver.BaseRequestHandler):
             draft = Draft(app.recognizer)
             kind = route(self.server.server_address[0])
             emit("ready", "", app.label, route=kind, lan=self.server.lan, sync=1, updates=1,
-                 inbox=bool(app.codex._bound_id))
+                 archive=1, edit=1, inbox=bool(app.codex._bound_id))
             log_event("connected", kind)
             approvals = ApprovalChannel(emit)
             history = HistoryWorker(app.tasks, emit)
             updates = Updates(emit)
+            archive_gate = threading.Semaphore(1)
             try:
-                while raw := rd.readline(8192):
+                while raw := rd.readline(16384):
                     if self.server.retired:
                         break
                     packet = json.loads(raw)
@@ -209,7 +220,7 @@ class Peer(socketserver.BaseRequestHandler):
                         emit("done", str(uuid.UUID(value)), app.tasks.status())
                         continue
                     number = packet.get("number", 0)
-                    if kind in ("history", "center", "detail", "send"):
+                    if kind in ("history", "center", "detail", "archive", "send"):
                         ident = str(uuid.UUID(value))
                         if type(number) is not int or not 0 <= number <= 999999999:
                             emit("error", ident, "任务编号无效。")
@@ -223,6 +234,21 @@ class Peer(socketserver.BaseRequestHandler):
                             except RuntimeError as err:
                                 emit("detail", ident, str(err), number=number)
                             continue
+                        if kind == "archive":
+                            if not archive_gate.acquire(blocking=False):
+                                emit("archive_error", ident, "上一项归档尚未完成，请稍候。", number=number)
+                                continue
+                            def run_archive(req_id=ident, target_num=number):
+                                try:
+                                    emit("archived", req_id, app.tasks.archive(target_num), number=target_num)
+                                except RuntimeError as err:
+                                    emit("archive_error", req_id, str(err), number=target_num)
+                                except Exception:
+                                    emit("archive_error", req_id, "归档失败，请在 Mac 核对。", number=target_num)
+                                finally:
+                                    archive_gate.release()
+                            threading.Thread(target=run_archive, daemon=True).start()
+                            continue
                         if kind == "history":
                             before = packet.get("before", "")
                             if not isinstance(before, str) or len(before) > 160:
@@ -230,10 +256,14 @@ class Peer(socketserver.BaseRequestHandler):
                             else:
                                 history.request(ident, number, before, packet.get("known", ""))
                             continue
-                    text = draft.accept(kind, value, emit)
+                    override = packet.get("text") if kind == "send" and "text" in packet else None
+                    before_send = draft.text if kind == "send" else ""
+                    text = draft.accept(kind, value, emit, override=override)
                     if kind in {"begin", "end", "cancel"}:
                         log_event(kind, "bytes", draft.size, "chars", len(draft.text))
                     if text:
+                        if override is not None and text != before_send:
+                            log_event("edited", "chars", len(text))
                         if number:
                             app.tasks.submit(value, text, emit, approvals, target=number)
                         else:

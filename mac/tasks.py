@@ -105,6 +105,7 @@ class TaskBoard:
         self.inbox = queue.Queue()
         self.pending = []
         self.running = set()
+        self.archiving = set()
         threading.Thread(target=self._route, daemon=True).start()
 
     def _save(self):
@@ -181,6 +182,54 @@ class TaskBoard:
                 raise RuntimeError("未找到任务，请刷新任务列表。")
             return {"number": number, "text": self._result(task)}
 
+    def archive(self, number):
+        if type(number) is not int or number <= 0:
+            raise RuntimeError("置顶总入口不能归档。")
+        with self.lock:
+            if number in self.archiving:
+                raise RuntimeError("该任务正在归档，请稍候。")
+            task = self.tasks.get(number)
+            if not task:
+                raise RuntimeError("未找到该任务，请刷新任务列表。")
+            if not task.finished:
+                raise RuntimeError(f"任务 {number} 还在处理中，请结束后再操作。")
+            chat = task.chat
+            missing = self._missing_record(task)
+            engine = (chat.agent if chat else task.agent) or "codex"
+            self.archiving.add(number)
+        try:
+            if chat is None:
+                mode = "removed"
+            elif chat.agent == "antigravity":
+                if not self.agents:
+                    mode = "removed" if missing else None
+                    if mode is None:
+                        raise RuntimeError("反重力桥接未配置，无法归档原聊天。")
+                else:
+                    mode = self.agents.archive_chat(chat, missing=missing)
+            else:
+                mode = self.codex.archive_chat(chat)
+            with self.lock:
+                cur = self.tasks.get(number)
+                if cur and not cur.finished:
+                    raise RuntimeError(f"任务 {number} 已开始新对话，请结束后再操作。")
+                removed = self.tasks.pop(number, None)
+                prev_latest = self.latest
+                if self.latest == number:
+                    self.latest = max(self.tasks, default=None)
+                try:
+                    self._save()
+                except OSError as err:
+                    if removed is not None:
+                        self.tasks[number] = removed
+                    self.latest = prev_latest
+                    raise RuntimeError("无法更新本地任务记录，请检查 Mac 存储。") from err
+            log_event(f"archive={number}", f"agent={engine}", f"mode={mode}")
+            return f"已归档任务 {number}。" if mode == "archived" else f"已移除任务 {number} 记录。"
+        finally:
+            with self.lock:
+                self.archiving.discard(number)
+
     def _result(self, task):
         text = task.detail or self._state(task)[0]
         if self._missing_record(task):
@@ -204,6 +253,8 @@ class TaskBoard:
             prev = self.tasks.get(number)
             if not prev:
                 raise ValueError("没找到该任务，请先查进度，再说原任务编号。")
+            if number in self.archiving:
+                raise ValueError(f"任务 {number} 正在归档，请稍后再试。")
             if not prev.finished:
                 raise ValueError(f"任务 {number} 还在处理中，请结束后再继续。")
             if not prev.chat:

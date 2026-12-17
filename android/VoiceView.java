@@ -3,17 +3,23 @@ package io.github.sep1107.s1voice;
 import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.*;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.util.*;
 import java.text.SimpleDateFormat;
 import org.json.*;
 
 final class VoiceView extends LinearLayout {
-    final TextView connection, project, status, transcript, progress, keyInfo, mic, cancel;
-    final TextView update, chatTab, older, sync, notice, detail;
+    final TextView connection, project, status, progress, keyInfo, mic, cancel;
+    final TextView update, chatTab, older, archive, sync, notice, detail;
+    final EditText transcript;
     final ListView chat, tasks;
+    boolean allowDraftEdit = true;
+    private int detailTask;
     private final LinearLayout draft, navigation, actions;
     private final ScrollView noticePane, detailPane;
     private final Wave wave;
@@ -64,6 +70,10 @@ final class VoiceView extends LinearLayout {
         project.setSingleLine();
         project.setEllipsize(TextUtils.TruncateAt.END);
         project.setPadding(dp(3),0,0,0);
+        archive = text(navigation, "", 12, CORAL, -2, -1, 0);
+        archive.setGravity(Gravity.CENTER);
+        archive.setPadding(dp(8),0,dp(4),0);
+        archive.setVisibility(GONE);
         sync = text(navigation, "连接中", 12, JADE, -2, -1, 0);
         sync.setGravity(Gravity.CENTER);
         sync.setPadding(dp(8),0,dp(3),0);
@@ -158,6 +168,7 @@ final class VoiceView extends LinearLayout {
     void page(boolean list, boolean item) {
         center = list;
         inDetail = item;
+        if (!item) detailTask = 0;
         navigation.setVisibility(list && !item ? GONE : VISIBLE);
         tasks.setVisibility(list && !item ? VISIBLE : GONE);
         detailPane.setVisibility(item ? VISIBLE : GONE);
@@ -169,6 +180,7 @@ final class VoiceView extends LinearLayout {
         chatTab.setTextColor(list ? MUTED : JADE);
         actions.setVisibility(list ? GONE : VISIBLE);
         keyInfo.setVisibility(list ? GONE : VISIBLE);
+        renderArchiveAction();
         renderNotice();
     }
 
@@ -179,6 +191,7 @@ final class VoiceView extends LinearLayout {
         sync.setText(n==0 ? "正在同步" : "回总入口");
         older.setText("正在加载对话…");
         notice("");
+        renderArchiveAction();
         messages.notifyDataSetChanged();
     }
 
@@ -202,17 +215,55 @@ final class VoiceView extends LinearLayout {
     void showJobs(JSONArray data, int count) {
         jobs.data=data;
         progress.setText(count>0 ? "任务  "+count : "任务" + (alerts.isEmpty() ? "" : "  •"));
+        renderArchiveAction();
         jobs.notifyDataSetChanged();
     }
 
     JSONObject job(int i) { return jobs.getItem(i); }
 
+    JSONObject findJob(int number) {
+        for (int i = 0; i < jobs.data.length(); i++) {
+            JSONObject t = jobs.data.optJSONObject(i);
+            if (t != null && t.optInt("number") == number) return t;
+        }
+        return null;
+    }
+
+    void removeJob(int number) {
+        alerts.remove(number);
+        JSONArray kept = new JSONArray();
+        int active = 0;
+        for (int i = 0; i < jobs.data.length(); i++) {
+            JSONObject t = jobs.data.optJSONObject(i);
+            if (t == null || t.optInt("number") == number) continue;
+            if (!t.optBoolean("finished", true)) active++;
+            kept.put(t);
+        }
+        showJobs(kept, active);
+    }
+
+    private void renderArchiveAction() {
+        int target = center ? (inDetail ? detailTask : 0) : selected;
+        JSONObject item = target > 0 ? findJob(target) : null;
+        boolean finished = item == null || item.optBoolean("finished", true);
+        if (!"IDLE".equals(mode) || target <= 0 || !finished) {
+            archive.setVisibility(GONE);
+            return;
+        }
+        boolean hasChat = item != null ? item.optBoolean("chat") : (!center && selected > 0);
+        archive.setText(hasChat ? "归档" : "移除");
+        archive.setTextColor(hasChat ? MUTED : CORAL);
+        archive.setVisibility(VISIBLE);
+    }
+
     void detail(int n,String content) {
+        detailTask = n;
         project.setText("任务 "+n+" · 详情");
         sync.setText("返回任务");
         detail.setText(content);
         detail.requestLayout();
         alerts.remove(n);
+        renderArchiveAction();
     }
 
     private boolean bottom() {
@@ -327,12 +378,15 @@ final class VoiceView extends LinearLayout {
         mode = state;
         boolean listening = "RECORDING".equals(state);
         boolean review = "REVIEW".equals(state);
+        if (!review) lockDraftEditor();
         int color = listening ? CORAL : review ? 0xff254fa5 : JADE;
         boolean idle="IDLE".equals(state);
         update.setEnabled(idle);
         progress.setEnabled(idle);
         chatTab.setEnabled(idle);
         sync.setEnabled(idle);
+        archive.setEnabled(idle);
+        renderArchiveAction();
         draft.setVisibility(idle || "SENDING".equals(state) ? GONE : VISIBLE);
         wave.setVisibility(listening ? VISIBLE : GONE);
         renderNotice();
@@ -390,18 +444,57 @@ final class VoiceView extends LinearLayout {
         return t;
     }
 
-    private TextView body(LinearLayout parent, int size, String hint) {
+    void lockDraftEditor() {
+        InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
+        if (imm != null && getWindowToken() != null) imm.hideSoftInputFromWindow(getWindowToken(), 0);
+        transcript.clearFocus();
+        transcript.setCursorVisible(false);
+        transcript.setFocusable(false);
+        transcript.setFocusableInTouchMode(false);
+        transcript.setLongClickable(false);
+    }
+
+    void unlockDraftEditor() {
+        if (!"REVIEW".equals(mode)) return;
+        if (!allowDraftEdit) {
+            status.setText("请先更新 Mac 桥接后再点草稿改字");
+            return;
+        }
+        if (!transcript.isFocusableInTouchMode()) {
+            transcript.setFocusable(true);
+            transcript.setFocusableInTouchMode(true);
+            transcript.setCursorVisible(true);
+            transcript.setLongClickable(true);
+        }
+        transcript.requestFocus();
+        if (transcript.getSelectionStart() < 0) transcript.setSelection(transcript.length());
+        InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
+        if (imm != null) imm.showSoftInput(transcript, InputMethodManager.SHOW_IMPLICIT);
+        status.setText("已可改字 · 改完短按录音键或点确认发送");
+    }
+
+    private EditText body(LinearLayout parent, int size, String hint) {
         ScrollView scroll = new ScrollView(getContext());
         parent.addView(scroll, new LayoutParams(-1, 0, 1f));
-        TextView t = new TextView(getContext());
+        EditText t = new EditText(getContext());
+        t.setBackground(null);
         t.setTextSize(size);
         t.setTextColor(INK);
         t.setHint(hint);
         t.setHintTextColor(MUTED);
+        t.setGravity(Gravity.TOP | Gravity.START);
+        t.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        t.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2000)});
         t.setLineSpacing(dp(3), 1f);
         t.setPadding(0, dp(6), 0, dp(4));
+        t.setFocusable(false);
+        t.setFocusableInTouchMode(false);
+        t.setCursorVisible(false);
+        t.setLongClickable(false);
+        t.setOnClickListener(v -> unlockDraftEditor());
+        scroll.setOnClickListener(v -> unlockDraftEditor());
         t.addOnLayoutChangeListener((v, l, top, r, bottom, ol, ot, or, oldBottom) -> {
-            if (bottom > oldBottom && oldBottom <= scroll.getScrollY() + scroll.getHeight() + dp(8))
+            if (!t.hasFocus() && bottom > oldBottom && oldBottom <= scroll.getScrollY() + scroll.getHeight() + dp(8))
                 scroll.post(() -> scroll.scrollTo(0, Math.max(0, v.getHeight() - scroll.getHeight())));
         });
         scroll.addView(t, new ScrollView.LayoutParams(-1, -2));

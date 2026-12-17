@@ -620,6 +620,31 @@ class BridgeAndHookTests(unittest.TestCase):
         self.assertEqual(board.center()["tasks"][0]["agent"], "antigravity")
         codex.run.assert_not_called()
 
+    def test_archive_chat_updates_live_and_drops_deleted_records(self):
+        from tasks import Chat
+        conv = self._conversation()
+        chat = Chat("antigravity", "ag-obs", str(self.vault), conv["id"])
+        # Stale record without sidecar heartbeat still cleans up when missing=True.
+        self.assertEqual(self.bridge.archive_chat(chat, missing=True), "removed")
+
+        self._beat()
+        calls = []
+        def rpc(req):
+            calls.append(req)
+            if req["action"] == "get":
+                return current
+            return dict(current, annotations={"archived": True})
+
+        self.bridge._sidecar_rpc = rpc
+        current = self._conversation(state={"runState": "RUN_STATE_RUNNING"})
+        with self.assertRaisesRegex(RuntimeError, "正在运行"):
+            self.bridge.archive_chat(chat, missing=False)
+
+        current = conv
+        self.assertEqual(self.bridge.archive_chat(chat, missing=False), "archived")
+        self.assertEqual(calls[-1], {"action": "update", "conversationId": conv["id"],
+                                     "annotations": {"archived": True}})
+
 
 if __name__ == "__main__":
     unittest.main()

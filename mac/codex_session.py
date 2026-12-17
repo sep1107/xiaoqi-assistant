@@ -169,6 +169,39 @@ class CodexSession:
         grant = Path.home() / "Library/Application Support/S1Voice/project-authorization"
         return grant.is_file() and not grant.is_symlink() and grant.read_text().strip() == digest
 
+    def archive_chat(self, chat):
+        """Archive an S1-originated Codex project thread, or drop already-missing records."""
+        if not chat or chat.agent != "codex" or not chat.thread or not chat.project:
+            return "removed"
+        if self._bound_id and chat.thread == self._bound_id:
+            raise RuntimeError("置顶总入口不能归档。")
+        worker = CodexSession(self.cwd)
+        worker._on_text = lambda _text: None
+        worker._deadline = time.monotonic() + 15
+        try:
+            worker._connect()
+            account = worker._rpc("account/read", refreshToken=False)
+            if not account.get("account"):
+                raise RuntimeError("请先在 Mac 登录 Codex。")
+            allowed = worker._project_authorized(chat.thread, chat.project, str(chat.path), account)
+            rows = worker._rpc("thread/list", includedThreadIds=[chat.thread], cwd=chat.folder,
+                               currentAccountOnly=not allowed, projectId=chat.project, archived=False)["data"]
+            if not rows:
+                old = worker._rpc("thread/list", includedThreadIds=[chat.thread], cwd=chat.folder,
+                                  currentAccountOnly=not allowed, projectId=chat.project, archived=True)["data"]
+                return "archived" if old else "removed"
+            row = rows[0]
+            if (row["id"] != chat.thread or row["cwd"] != chat.folder
+                    or row.get("originator") != "s1voice" or row.get("ephemeral") is not False
+                    or row.get("projectId") != chat.project):
+                raise RuntimeError("原 Codex 聊天身份不匹配，未归档。")
+            if (row.get("status") or {}).get("type") == "active":
+                raise RuntimeError("原 Codex 聊天正在运行，请稍后再归档。")
+            worker._rpc("thread/archive", threadId=chat.thread)
+            return "archived"
+        finally:
+            worker.close()
+
     def _resume(self, thread_id, policy):
         if self._approval:
             if self._approval[0].closed:

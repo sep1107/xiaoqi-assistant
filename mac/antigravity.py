@@ -354,6 +354,42 @@ class AntigravityBridge:
             raise RuntimeError("反重力聊天或项目不匹配，请核对原聊天。")
         return (conv.get("state") or {}).get("runState")
 
+    def archive_chat(self, chat, *, missing: bool = False) -> str:
+        """Archive an S1-created Antigravity conversation, or drop already-missing records."""
+        conv_id = getattr(chat, "thread", "")
+        project = getattr(chat, "project", "")
+        if not isinstance(conv_id, str) or not _ID_RE.fullmatch(conv_id):
+            return "removed"
+        try:
+            self._check_sidecar_alive()
+        except RuntimeError:
+            if missing or not self._transcript_path(conv_id):
+                return "removed"
+            raise
+        try:
+            conv = self._sidecar_rpc({"action": "get", "conversationId": conv_id})
+        except RuntimeError as err:
+            if "HTTP 404" in str(err) or missing or not self._transcript_path(conv_id):
+                return "removed"
+            raise
+        metadata = conv.get("metadata") or {}
+        tags = metadata.get("tags")
+        if (conv.get("id") != conv_id or metadata.get("projectId") != project
+                or not isinstance(tags, list) or "s1voice" not in tags
+                or metadata.get("parentConversationId")):
+            if missing or not self._transcript_path(conv_id):
+                return "removed"
+            raise RuntimeError("反重力聊天或项目不匹配，未归档。")
+        if (conv.get("state") or {}).get("runState") == "RUN_STATE_RUNNING":
+            raise RuntimeError("反重力原聊天正在运行，请稍后再归档。")
+        if not (conv.get("annotations") or {}).get("archived"):
+            self._sidecar_rpc({
+                "action": "update",
+                "conversationId": conv_id,
+                "annotations": {"archived": True},
+            })
+        return "removed" if missing else "archived"
+
     def run(self, choice: Choice, text: str, on_text, approval, *, conversation_id=None,
             on_conversation=None, task_number=None) -> str:
         try:

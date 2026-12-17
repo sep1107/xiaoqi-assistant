@@ -403,6 +403,25 @@ class CodexTests(unittest.TestCase):
                 self.session.run("测试", self.output.append)
         self.launch.assert_called_once()
 
+    def test_archive_chat_verifies_identity_and_calls_thread_archive(self):
+        from tasks import Chat
+        bound = CodexSession(REPO, thread_id="voice")
+        with self.assertRaisesRegex(RuntimeError, "置顶总入口"):
+            bound.archive_chat(Chat("codex", "p", str(REPO), "voice"))
+
+        chat = Chat("codex", "p", str(REPO), "proj-thread")
+        row = {"id": "proj-thread", "cwd": str(REPO), "originator": "s1voice",
+               "ephemeral": False, "projectId": "p", "status": {"type": "idle"}}
+        self.feed([*START[:2], {"id": 3, "result": {"account": {"userId": "u"}}},
+                   {"id": 4, "result": {"data": [row]}}, {"id": 5, "result": {}}])
+        self.assertEqual(self.session.archive_chat(chat), "archived")
+        self.assertEqual(self.sent[-1]["method"], "thread/archive")
+        self.assertEqual(self.sent[-1]["params"], {"threadId": "proj-thread"})
+
+        self.feed([*START[:2], {"id": 3, "result": {"account": {"userId": "u"}}},
+                   {"id": 4, "result": {"data": []}}, {"id": 5, "result": {"data": []}}])
+        self.assertEqual(self.session.archive_chat(chat), "removed")
+
 
 if __name__ == "__main__":
     unittest.main()
