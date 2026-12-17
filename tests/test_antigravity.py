@@ -375,6 +375,7 @@ class BridgeAndHookTests(unittest.TestCase):
             f"sys.path.insert(0, {str(PLUGIN_DIR)!r}); "
             "import gate; "
             f"gate._DATA = pathlib.Path({str(self.data_dir)!r}); "
+            f"gate._BRAIN = pathlib.Path({str(self.brain_dir)!r}); "
             "raise SystemExit(gate.main())"
         )
         proc = subprocess.run(
@@ -473,6 +474,26 @@ class BridgeAndHookTests(unittest.TestCase):
             else:
                 self.assertTrue(denied)
                 self.assertEqual(holder["out"]["decision"], "deny")
+
+    @unittest.skipUnless((PLUGIN_DIR / "gate.py").is_file(), "Optional Antigravity gate not installed")
+    def test_expired_guard_blocks_inflight_turn_but_releases_after_desktop_reply(self):
+        conv_id = self._conversation()["id"]
+        active = self.data_dir / "active" / (conv_id + ".json")
+        active.write_text(json.dumps({"conversationId": conv_id, "cwd": str(self.vault),
+                                      "expires": 0, "turn": "aabbccdd"}))
+        logs = self.brain_dir / conv_id / ".system_generated/logs"
+        logs.mkdir(parents=True)
+        stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+        transcript = logs / "transcript.jsonl"
+        transcript.write_text(json.dumps({"type": "USER_INPUT", "created_at": stamp(time.time() - 60)}) + "\n")
+        call = {"conversationId": conv_id, "toolCall": {"name": "update_focus", "args": {}}}
+        self.assertEqual(self._run_gate(call)["decision"], "deny")
+        self.assertTrue(active.exists())
+        os.utime(active, (time.time() - 30, time.time() - 30))
+        with transcript.open("a") as fp:
+            fp.write(json.dumps({"type": "USER_INPUT", "created_at": stamp(time.time())}) + "\n")
+        self.assertEqual(self._run_gate(call), {"decision": "allow"})
+        self.assertFalse(active.exists())
 
     def test_taskboard_dispatches_antigravity_without_calling_codex_and_tracks_denial(self):
         choice = Choice("ag-obs", "Obsidian", self.vault, "检查测试", "【Antigravity · Obsidian】检查测试")
