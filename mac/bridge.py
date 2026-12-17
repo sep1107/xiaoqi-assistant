@@ -17,11 +17,12 @@ from antigravity import AntigravityBridge
 from approvals import ApprovalChannel
 from asr import Recognizer
 from codex_session import CodexSession
-from tasks import TaskBoard
+from tasks import TaskBoard, log_event
 from history import ExpiredCursor, History
 from updates import Updates
 from pair import PRIVATE, PORT, hosts
 from network import Remote, route
+from version import BRIDGE_VERSION
 
 
 class Draft:
@@ -90,7 +91,7 @@ class Server(socketserver.ThreadingTCPServer):
         return kind in ("usb", "local") and route(source) == kind
 
     def handle_error(self, request, client_address):
-        print("peer disconnected", flush=True)
+        log_event("peer disconnected")
 
 
 class HistoryWorker:
@@ -181,7 +182,7 @@ class Peer(socketserver.BaseRequestHandler):
             kind = route(self.server.server_address[0])
             emit("ready", "", app.label, route=kind, lan=self.server.lan, sync=1, updates=1,
                  inbox=bool(app.codex._bound_id))
-            print("connected", kind, flush=True)
+            log_event("connected", kind)
             approvals = ApprovalChannel(emit)
             history = HistoryWorker(app.tasks, emit)
             updates = Updates(emit)
@@ -231,7 +232,7 @@ class Peer(socketserver.BaseRequestHandler):
                             continue
                     text = draft.accept(kind, value, emit)
                     if kind in {"begin", "end", "cancel"}:
-                        print(kind, "bytes", draft.size, "chars", len(draft.text), flush=True)
+                        log_event(kind, "bytes", draft.size, "chars", len(draft.text))
                     if text:
                         if number:
                             app.tasks.submit(value, text, emit, approvals, target=number)
@@ -285,13 +286,13 @@ def refresh(bridge, listeners):
         except OSError:
             if route(host) == "usb":
                 raise
-            print("listener unavailable", route(host), flush=True)
+            log_event("listener unavailable", route(host))
             continue
         server.app = bridge
         server.remote = policy
         listeners[host] = server
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        print("listening", route(host), flush=True)
+        log_event("listening", route(host))
     lan = [ip for ip in listeners if route(ip) == "local"]
     for server in listeners.values():
         server.lan = lan
@@ -302,6 +303,7 @@ if __name__ == "__main__":
     if not project.is_dir():
         raise SystemExit("需要一个本地项目目录")
     bridge = Bridge(project)
+    log_event(f"bridge={BRIDGE_VERSION}", f"home={project.name}")
     listeners = {}
     try:
         while True:

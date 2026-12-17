@@ -73,7 +73,8 @@ class DesktopQueueTests(unittest.TestCase):
         return dict(id=packet["id"], result=result)
 
     def submit(self, project=False):
-        self.session = CodexSession(".", project_id="p") if project else CodexSession(".", thread_id="pin")
+        repo = Path(__file__).resolve().parents[1]
+        self.session = CodexSession(repo, project_id="p") if project else CodexSession(repo, thread_id="pin")
         if project:
             self.session._resume_id = "original"
         self.addCleanup(self.session.close)

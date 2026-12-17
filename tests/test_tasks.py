@@ -104,3 +104,18 @@ class TasksTest(unittest.TestCase):
             self.assertTrue(self.done["闲聊"].wait(1))
         self.assertIn("没有任务 1", self.board.status(1))
         self.assertIn("你好", self.board.status(21))
+
+    def test_logs_timestamps_and_reason_tags_without_user_transcripts(self):
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.board.submit("bad", "谷歌助手，问一下", lambda *_a: True)
+            self.submit("闲聊")
+            self.assertTrue(self.done["闲聊"].wait(1))
+        out = buf.getvalue()
+        self.assertRegex(out, r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} rejected reason=empty_instruction")
+        self.assertRegex(out, r"task=1 agent=codex project=inbox phase=已完成")
+        self.assertNotIn("闲聊", out)
+        self.assertNotIn("你好", out)
+        self.assertNotIn("问一下", out)

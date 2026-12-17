@@ -160,9 +160,12 @@ class ContinueTest(unittest.TestCase):
                          ("antigravity","查笔记"))
         self.assertEqual(address("用 Codex 看收集箱")[0],"codex")
         self.assertEqual(address("交给谷歌助手，继续二号任务"),("antigravity","继续二号任务"))
+        self.assertEqual(address("谷歌助手，继续"),("antigravity","继续"))
+        self.assertEqual(address("谷歌助手，查进度"),("antigravity","查进度"))
         for bad in ("范仲立茶看收集箱","让反正你帮我总结笔记","交给反众力继续二号任","好杰克查看收集箱",
                     "反正力听得到我说话吗","嗯，用反正立查看笔记","交给古歌助手整理收集箱","谷歌驻守检查代码",
-                    "反重立看看我的项目","问一下反重利我的项目","谷歌主手查一下项目"):
+                    "反重立看看我的项目","问一下反重利我的项目","谷歌主手查一下项目",
+                    "谷歌助手，问一下","反重力，看看","谷歌助手，帮我查一下","反重力，嗯"):
             with self.assertRaises(ValueError, msg=bad):
                 address(bad)
         bridge = AntigravityBridge(self.root, Mock(side_effect=AssertionError),projects_dir=self.root)

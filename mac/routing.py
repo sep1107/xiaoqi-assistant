@@ -21,6 +21,12 @@ _UNCLEAR = re.compile(
     r"谷歌\s*(?:驻守|住手|主手)|好杰克)",
     re.I,
 )
+_EMPTY_REST = re.compile(
+    rf"^{_FILLER}(?:(?:请你?|麻烦你?|你|帮我|给我|替我|先|现在)[，,。！!\s]*)*"
+    r"(?:(?:去)?(?:问|询问|看|查|检查|查询|查看|说|讲|聊|处理|执行|搞|弄|做)"
+    r"(?:一下|下|一?[看查问说聊])?)?"
+    rf"{_FILLER}[，,。！？!?:：;；~～\s]*$"
+)
 
 
 def address(text):
@@ -35,7 +41,7 @@ def address(text):
         raise ValueError("请只指定一个助手，再说完整要求。")
     if re.match(r"^(?:是什么|怎么样|是啥|怎么用|有什么区别|的用法|能做什么|有哪些功能)", rest):
         return None, text
-    if not rest:
+    if not rest or _EMPTY_REST.fullmatch(rest):
         raise ValueError("请在助手名字后说出任务要求。")
     return ("codex" if match["name"].strip().casefold() == "codex" else "antigravity"), rest
 

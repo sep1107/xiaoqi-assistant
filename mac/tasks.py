@@ -14,6 +14,41 @@ from progress import parse_followup, parse_progress
 from routing import address, named_projects
 
 
+def log_event(*parts):
+    """Write timestamped operational events without user transcripts or replies."""
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), *parts, flush=True)
+
+
+def _reason_tag(message):
+    text = str(message or "")
+    for needle, tag in (
+        ("没听清", "unrecognized_agent"),
+        ("说出任务要求", "empty_instruction"),
+        ("只指定一个助手", "multiple_agents"),
+        ("不能切换助手", "agent_conflict"),
+        ("左栏 Projects 添加", "unregistered_project"),
+        ("目标项目不明确", "ambiguous_project"),
+        ("未能确认目标项目", "ambiguous_project"),
+        ("未识别反重力项目", "unknown_project"),
+        ("未找到反重力目标项目", "unknown_project"),
+        ("桥接未运行", "sidecar_offline"),
+        ("重启「小柒助手桥接」", "sidecar_outdated"),
+        ("未获授权", "approval_denied"),
+        ("结果未知", "unknown_outcome"),
+        ("超时", "timeout"),
+        ("还在处理中", "task_busy"),
+        ("12 项未结束", "queue_full"),
+        ("没有独立的项目聊天", "no_project_chat"),
+        ("没找到该任务", "task_not_found"),
+        ("编号", "invalid_number"),
+        ("已变动", "workspace_changed"),
+        ("未空闲", "chat_busy"),
+    ):
+        if needle in text:
+            return tag
+    return "failed"
+
+
 @dataclass(frozen=True)
 class Chat:
     agent: str
@@ -221,6 +256,7 @@ class TaskBoard:
                     raise ValueError("语音编号与所选任务不符，请核对后重说。")
                 task = self._reserve(follow, agent, approvals)
         except ValueError as err:
+            log_event("rejected", f"reason={_reason_tag(err)}")
             emit("error", ident, str(err))
             return
         if follow:
@@ -344,10 +380,17 @@ class TaskBoard:
         with self.lock:
             task.phase, task.detail, task.finished = phase, result[:24000], time.monotonic()
             task.approvals = None
+            engine = (task.chat.agent if task.chat else task.agent) or "codex"
+            scope = (task.chat.path.name if task.chat else task.project) or "inbox"
             finished = [n for n, t in self.tasks.items() if t.finished]
             for n in finished[:-20]:
                 if self.tasks[n].chat:
                     self.tasks[n].detail = "更早的结果请在原聊天查看。"
                 else:
                     del self.tasks[n]
+        if kind == "done":
+            log_event(f"task={task.number}", f"agent={engine}", f"project={scope}", f"phase={phase}")
+        else:
+            log_event(f"task={task.number}", f"agent={engine}", f"project={scope}",
+                      f"phase={phase}", f"reason={_reason_tag(result)}")
         send(kind, result)

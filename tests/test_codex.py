@@ -8,7 +8,8 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mac"))
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "mac"))
 from codex_session import CodexSession, inbox_fingerprint
 
 
@@ -40,7 +41,7 @@ class CodexTests(unittest.TestCase):
         self.launch = self.enterContext(patch("codex_session.subprocess.Popen"))
         self.enterContext(patch("codex_session.shutil.which", return_value=sys.executable))
         self.output = []
-        self.session = CodexSession(".")
+        self.session = CodexSession(REPO)
         self.addCleanup(self.session.close)
         self.launch.assert_not_called()
 
@@ -78,7 +79,7 @@ class CodexTests(unittest.TestCase):
         self.assertEqual(self.sent[5]["params"]["threadId"], "s1")
 
     def bound_packets(self):
-        self.session = CodexSession(".", thread_id="voice")
+        self.session = CodexSession(REPO, thread_id="voice")
         self.addCleanup(self.session.close)
         thread = {"id": "voice", "cwd": self.session.cwd, "originator": "s1voice",
                   "status": {"type": "idle"}}
@@ -314,7 +315,7 @@ class CodexTests(unittest.TestCase):
     def test_worker_must_have_exact_persistent_project(self):
         for change in ({"projectId": "other"}, {"ephemeral": True}, {"cwd": "/other"}, {}):
             with self.subTest(change=change):
-                session = CodexSession(".", project_id="p")
+                session = CodexSession(REPO, project_id="p")
                 thread = dict(id="s1", projectId="p", cwd=session.cwd, ephemeral=False)
                 thread.update(change)
                 response = dict(START[2]["result"], thread=thread, cwd=session.cwd)

@@ -130,3 +130,8 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _fetch(self.url, 4, threading.Event())
             self.assertTrue(source.closed)
+
+    def test_bridge_version_matches_readme_and_codex_client(self):
+        from version import BRIDGE_VERSION
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"Mac 桥接 {BRIDGE_VERSION}", readme)

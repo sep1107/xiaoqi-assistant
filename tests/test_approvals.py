@@ -96,7 +96,7 @@ class ApprovalTests(unittest.TestCase):
     def test_cancel_only_server_reports_interrupted_turn_as_declined(self):
         self.assertEqual(rejection(COMMAND, {"availableDecisions": ["accept", "cancel"]}),
                          {"decision": "cancel"})
-        c = CodexSession(".")
+        c = CodexSession(Path(__file__).resolve().parents[1])
         c._thread, c._denied = "a", True
         event = {"method": "turn/completed", "params": {"threadId": "a", "turnId": "t",
                  "turn": {"id": "t", "status": "interrupted"}}}
@@ -184,7 +184,7 @@ for line in sys.stdin:
         send(method='item/completed',params=dict(params,item={'type':'agentMessage','text':msg['result']['decision']}))
         send(method='turn/completed',params=dict(params,turn={'id':'t','status':'completed'}))
 """ % request()
-            c=CodexSession(".")
+            c=CodexSession(Path(__file__).resolve().parents[1])
             c._process=subprocess.Popen([sys.executable,"-B","-u","-c",script],
                                         stdin=subprocess.PIPE,stdout=subprocess.PIPE)
             c._thread="a"

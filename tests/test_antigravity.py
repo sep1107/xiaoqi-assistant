@@ -378,13 +378,16 @@ class BridgeAndHookTests(unittest.TestCase):
             daemon._handle("", "", dict(req, turn="12345678"))
         self.assertEqual(daemon._rpc.call_args.args[2], "GetConversation")
 
-    def _run_gate(self, payload: dict) -> dict:
+    def _run_gate(self, payload: dict, *, extra_roots=()) -> dict:
+        roots = ", ".join(f"pathlib.Path({str(p)!r})" for p in extra_roots)
+        patch_roots = f"gate._READ_ROOTS = gate._READ_ROOTS + ({roots},); " if roots else ""
         code = (
             "import sys, pathlib; "
             f"sys.path.insert(0, {str(PLUGIN_DIR)!r}); "
             "import gate; "
             f"gate._DATA = pathlib.Path({str(self.data_dir)!r}); "
             f"gate._BRAIN = pathlib.Path({str(self.brain_dir)!r}); "
+            + patch_roots +
             "raise SystemExit(gate.main())"
         )
         proc = subprocess.run(
@@ -426,13 +429,47 @@ class BridgeAndHookTests(unittest.TestCase):
         })
         self.assertEqual(priv["decision"], "deny")
 
-        # 3. Workspace read passes through without nagging S1.
+        # 3. Workspace and external Developer source reads pass through; secrets and writes do not.
         inside = self._run_gate({
             "conversationId": conv_id,
             "cwd": str(self.vault),
             "toolCall": {"name": "read_file", "args": {"Path": str(self.vault / "index.md")}},
         })
         self.assertEqual(inside, {"decision": "allow"})
+
+        ext_dev = self.root / "ext_developer"
+        (ext_dev / "KO1").mkdir(parents=True)
+        src_file = ext_dev / "KO1" / "main.kt"
+        src_file.write_text("fun main() {}", encoding="utf-8")
+        env_file = ext_dev / "KO1" / ".env"
+        env_file.write_text("SECRET=1", encoding="utf-8")
+        ext_read = self._run_gate({
+            "conversationId": conv_id,
+            "cwd": str(self.vault),
+            "toolCall": {"name": "read_file", "args": {"Path": str(src_file)}},
+        }, extra_roots=(ext_dev,))
+        self.assertEqual(ext_read, {"decision": "allow"})
+
+        short_active = self.data_dir / "active" / f"{conv_id}.json"
+        short_active.write_text(json.dumps({
+            "conversationId": conv_id,
+            "cwd": str(self.vault),
+            "expires": time.time() + 1.2,
+            "turn": "deadbeef",
+        }), encoding="utf-8")
+        for blocked_call in (
+            {"name": "read_file", "args": {"Path": str(env_file)}},
+            {"name": "write_file", "args": {"Path": str(src_file), "Content": "x"}},
+        ):
+            res = self._run_gate({"conversationId": conv_id, "cwd": str(self.vault), "toolCall": blocked_call},
+                                 extra_roots=(ext_dev,))
+            self.assertEqual(res["decision"], "deny")
+        active.write_text(json.dumps({
+            "conversationId": conv_id,
+            "cwd": str(self.vault),
+            "expires": time.time() + 120,
+            "turn": "deadbeef",
+        }), encoding="utf-8")
 
         for name, args in (("run_command", {"CommandLine": "x" * 13000, "BypassSandbox": True}),
                            ("read_file", {}), ("write_file", {}), ("run_command", {})):
