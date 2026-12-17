@@ -41,27 +41,43 @@ class CheckTimeline {
 
     public static void main(String[] args) {
         Timeline t = new Timeline();
+        Timeline.Item previous = t.last();
+        assert !t.tailChanged(previous);
         assert t.refresh(page(9,12), "a", true).isEmpty();
+        assert t.tailChanged(previous);
+        previous = t.last();
         t.older(page(6,9), "b");
         t.older(page(6,9), "b");
         t.older(page(3,6), "c");
         check(t,3,12,"c");
+        assert !t.tailChanged(previous);
 
         // Refresh updates the overlapping tail without losing older scrollback.
         List<Timeline.Item> head = page(11,14);
         head.set(0,new Timeline.Item("m11","user","核对",11));
         head.add(head.get(3));
         assert t.refresh(head,"d",true).isEmpty();
+        assert t.tailChanged(previous);
+        previous = t.last();
         assert t.refresh(head,"d",true).isEmpty();
+        assert !t.tailChanged(previous);
         check(t,3,14,"c");
         assert t.rows.get(8).text.equals("核对");
+
+        // A longer reply can replace the last row without increasing the count.
+        head.set(3,new Timeline.Item("m14","assistant","收到，已处理",14));
+        assert t.refresh(head,"d",true).isEmpty();
+        assert t.tailChanged(previous);
+        previous = t.last();
 
         // Stage a multi-page gap, exposing the new tail only once contiguous.
         assert t.refresh(page(39,48),"e",true).equals("e");
         assert t.refresh(page(30,39),"f",false).equals("f");
         assert t.refresh(page(20,29),"g",false).equals("g");
         check(t,3,14,"c");
+        assert !t.tailChanged(previous);
         assert t.refresh(page(11,20),"h",false).isEmpty();
+        assert t.tailChanged(previous);
         check(t,3,48,"c");
         t.older(page(1,2),"");
         check(t,1,48,"");
@@ -76,6 +92,10 @@ class CheckTimeline {
         assert t.rows.isEmpty() && t.before.isEmpty() && t.tag.isEmpty();
         assert t.refresh(page(1,3),"",false).isEmpty();
         check(t,1,3,"");
+        previous = t.last();
+        assert t.refresh(page(2,4),"",true).isEmpty();
+        assert t.tailChanged(previous);
+        check(t,2,4,"");
 
         // Long gaps stop at 200 staged messages; older ones remain pageable.
         for (int i=0; i<10; i++) {

@@ -18,7 +18,7 @@ build_apk() {
     local src="$1" name="$2" out
     out="$(mktemp -d build/apk.XXXXXX)"
     mkdir "$out/classes"
-    aapt2 compile --dir android/res -o "$out/res.zip"
+    aapt2 compile --dir "$src/res" -o "$out/res.zip"
     local assets=()
     if [[ -d "$src/assets" ]]; then assets=(-A "$src/assets"); fi
     aapt2 link -I "$lib" "${assets[@]}" --manifest "$src/AndroidManifest.xml" -o "$out/base.apk" "$out/res.zip"

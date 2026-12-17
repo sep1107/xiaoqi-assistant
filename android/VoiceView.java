@@ -12,7 +12,7 @@ import org.json.*;
 
 final class VoiceView extends LinearLayout {
     final TextView connection, project, status, transcript, progress, keyInfo, mic, cancel;
-    final TextView update, chatTab, older, newer, sync, notice, detail;
+    final TextView update, chatTab, older, sync, notice, detail;
     final ListView chat, tasks;
     private final LinearLayout draft, navigation, actions;
     private final ScrollView noticePane, detailPane;
@@ -27,7 +27,6 @@ final class VoiceView extends LinearLayout {
     private boolean center, inDetail;
     private String mode = "IDLE";
     private int selected;
-    private int unread;
     private final Timeline timeline;
     private final Set<Integer> alerts = new HashSet<>();
 
@@ -38,20 +37,8 @@ final class VoiceView extends LinearLayout {
         setBackgroundColor(PAPER);
         setPadding(dp(12), dp(6), dp(12), dp(10));
         LinearLayout header = row(36);
-        View logo = new View(ctx) {
-            @Override protected void onDraw(Canvas c) {
-                Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG);
-                brush.setColor(WHITE);
-                brush.setStrokeWidth(dp(2));
-                brush.setStrokeCap(Paint.Cap.ROUND);
-                for (int i = -2; i <= 2; i++) {
-                    int h = dp(i == 0 ? 8 : Math.abs(i) == 1 ? 5 : 2);
-                    int x = getWidth() / 2 + i * dp(4);
-                    c.drawLine(x, getHeight() / 2 - h, x, getHeight() / 2 + h, brush);
-                }
-            }
-        };
-        logo.setBackground(round(JADE, 9));
+        ImageView logo = new ImageView(ctx);
+        logo.setImageResource(ctx.getApplicationInfo().icon);
         header.addView(logo, new LayoutParams(dp(26), dp(26)));
         TextView title = text(header, "小柒助手", 19, INK, 0, -1, 1);
         title.setPadding(dp(8), 0, 0, 0);
@@ -82,6 +69,10 @@ final class VoiceView extends LinearLayout {
         sync.setPadding(dp(8),0,dp(3),0);
 
         chat = list();
+        chat.setStackFromBottom(true);
+        // After delivery, keep the bottom visible on resize only if the reader is still there.
+        chat.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) ->
+                chat.setTranscriptMode(AbsListView.TRANSCRIPT_MODE_NORMAL));
         older = label("", 12, JADE);
         older.setGravity(Gravity.CENTER);
         older.setPadding(0,dp(10),0,dp(10));
@@ -90,17 +81,10 @@ final class VoiceView extends LinearLayout {
         chat.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView v,int state) {
                 if (state!=SCROLL_STATE_IDLE) return;
-                if (bottom()) clearUnread();
-                else if (v.getFirstVisiblePosition()==0 && !timeline.before.isEmpty()) older.performClick();
+                if (!bottom() && v.getFirstVisiblePosition()==0 && !timeline.before.isEmpty()) older.performClick();
             }
             @Override public void onScroll(AbsListView v,int f,int c,int t) {}
         });
-        newer = text(this,"",13,JADE,-1,dp(32),0);
-        newer.setGravity(Gravity.CENTER);
-        newer.setBackground(round(MINT,12));
-        newer.setOnClickListener(v -> latest());
-        clearUnread();
-
         tasks = list();
         tasks.setAdapter(jobs);
         detailPane = new ScrollView(ctx);
@@ -109,12 +93,14 @@ final class VoiceView extends LinearLayout {
         detail.setPadding(dp(10),dp(10),dp(10),dp(14));
         detail.setBackground(round(WHITE,12));
         detailPane.addView(detail);
+        detail.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> detailPane.scrollTo(0,b));
         noticePane = new ScrollView(ctx);
         addView(noticePane,new LayoutParams(-1,dp(66)));
         notice = label("",13,INK);
         notice.setPadding(dp(9),dp(5),dp(9),dp(5));
         notice.setBackground(round(FOG,10));
         noticePane.addView(notice);
+        notice.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> noticePane.scrollTo(0,b));
         noticePane.setVisibility(GONE);
 
         draft = new LinearLayout(ctx);
@@ -176,6 +162,7 @@ final class VoiceView extends LinearLayout {
         tasks.setVisibility(list && !item ? VISIBLE : GONE);
         detailPane.setVisibility(item ? VISIBLE : GONE);
         chat.setVisibility(list ? GONE : VISIBLE);
+        if (!list) chatTab.setText("聊天");
         chatTab.setBackground(list ? null : round(WHITE,10));
         progress.setBackground(list ? round(WHITE,10) : null);
         progress.setTextColor(list ? JADE : MUTED);
@@ -192,20 +179,19 @@ final class VoiceView extends LinearLayout {
         sync.setText(n==0 ? "正在同步" : "回总入口");
         older.setText("正在加载对话…");
         notice("");
-        clearUnread();
         messages.notifyDataSetChanged();
     }
 
     void notice(String t) {
+        if (t.contentEquals(notice.getText())) return;
         notice.setText(t);
-        noticePane.scrollTo(0,0);
+        notice.requestLayout();
         renderNotice();
     }
 
     private void renderNotice() {
         boolean idle=mode.equals("IDLE");
         noticePane.setVisibility(!center && idle && notice.length()>0 ? VISIBLE : GONE);
-        newer.setVisibility(!center && idle && unread>0 ? VISIBLE : GONE);
     }
 
     void alert(int number) {
@@ -225,7 +211,7 @@ final class VoiceView extends LinearLayout {
         project.setText("任务 "+n+" · 详情");
         sync.setText("返回任务");
         detail.setText(content);
-        detailPane.scrollTo(0,0);
+        detail.requestLayout();
         alerts.remove(n);
     }
 
@@ -234,38 +220,27 @@ final class VoiceView extends LinearLayout {
         return n==0 || (chat.getLastVisiblePosition()>=chat.getCount()-1 &&
             chat.getChildAt(n-1).getBottom()<=chat.getHeight()+dp(12));
     }
-    void latest() {
-        clearUnread();
-        chat.setSelection(Math.max(0,chat.getCount()-1));
-    }
-    private void clearUnread() {
-        unread=0;
-        newer.setVisibility(GONE);
-        chatTab.setText("聊天");
-    }
     String anchor() {
         int n=chat.getFirstVisiblePosition()-1;
         return n>=0 && n<timeline.rows.size() ? timeline.rows.get(n).id : "";
     }
     int offset() { return chat.getChildCount()>0 ? chat.getChildAt(0).getTop() : 0; }
-    boolean following() { return !center && bottom(); }
 
     void refresh(String anchor, int top, boolean follow, int growth, boolean prepend) {
         older.setText(timeline.before.isEmpty() ?
                 (timeline.rows.isEmpty() ? "还没有消息" : "已到最早记录") : "↑  查看更早消息");
-        int pos=timeline.index(anchor);
+        // Let ListView align the bottom edge even when a single reply is taller than the screen.
+        boolean latest=follow && !prepend;
+        chat.setTranscriptMode(latest ? AbsListView.TRANSCRIPT_MODE_ALWAYS_SCROLL
+                                      : AbsListView.TRANSCRIPT_MODE_DISABLED);
         messages.notifyDataSetChanged();
-        if (follow && !prepend) latest();
-        else {
-            if (pos>=0) chat.setSelectionFromTop(pos+1,top);
-            else if (prepend) chat.setSelectionFromTop(Math.max(0,growth+1),top);
-            if (!prepend && growth>0) {
-                unread+=growth;
-                newer.setText("有新消息  ↓");
-                chatTab.setText("聊天  •");
-                renderNotice();
-            }
+        if (latest) {
+            if (center) chatTab.setText("聊天  •");
+            return;
         }
+        int pos=timeline.index(anchor);
+        if (pos>=0) chat.setSelectionFromTop(pos+1,top);
+        else if (prepend) chat.setSelectionFromTop(Math.max(0,growth+1),top);
     }
 
     private final class MessageList extends BaseAdapter {

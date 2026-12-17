@@ -296,7 +296,7 @@ public final class MainActivity extends Activity implements Link.Listener {
         int oldSize=timeline.rows.size();
         String anchor=view.anchor();
         int offset=view.offset();
-        boolean follow=oldSize==0 || view.following();
+        Timeline.Item previous=timeline.last();
         if (paging) {
             timeline.older(data,before);
         } else {
@@ -320,7 +320,7 @@ public final class MainActivity extends Activity implements Link.Listener {
                 }
             }
         }
-        view.refresh(anchor,offset,follow,timeline.rows.size()-oldSize,paging);
+        view.refresh(anchor,offset,timeline.tailChanged(previous),timeline.rows.size()-oldSize,paging);
         Log.i(TAG,"sync "+(paging?"older":"chat")+" "+selected+" "+timeline.rows.size());
     }
 

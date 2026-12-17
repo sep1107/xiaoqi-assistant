@@ -18,6 +18,14 @@ final class Timeline {
     private final ArrayList<Item> gap = new ArrayList<>();
     String before = "", tag = "";
 
+    Item last() { return rows.isEmpty() ? null : rows.get(rows.size()-1); }
+
+    boolean tailChanged(Item previous) {
+        Item current = last();
+        return current!=null && (previous==null || !current.id.equals(previous.id)
+                || !current.text.equals(previous.text));
+    }
+
     int index(String id) {
         for (int i=0; i<rows.size(); i++) if (rows.get(i).id.equals(id)) return i;
         return -1;
