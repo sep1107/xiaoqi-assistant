@@ -107,7 +107,7 @@ def match_antigravity(
         raise RuntimeError(str(exc)) from exc
     if agent != "antigravity":
         return None
-    spoken = re.sub(r"\s+", "", body).casefold()
+    spoken = re.sub(r"[\s.]+", "", body).casefold()
 
     known: dict[str, Path] = {}
     for name, (_pid, path) in (ag_projects or {}).items():
@@ -121,10 +121,10 @@ def match_antigravity(
     found: list[tuple[str, Path]] = []
     for name, path in known.items():
         words = (name.casefold(), *(alias.casefold() for alias in _ALIASES.get(name, ())))
-        if any(re.sub(r"\s+", "", word) in spoken for word in words):
+        if any(re.sub(r"[\s.]+", "", word) in spoken for word in words):
             found.append((name, path))
     for name in set(_ALIASES) - set(known):
-        if any(word.casefold() in spoken for word in (name, *_ALIASES[name])):
+        if any(re.sub(r"[\s.]+", "", word).casefold() in spoken for word in (name, *_ALIASES[name])):
             if found:
                 raise RuntimeError("目标项目不明确，请只说一个项目。")
             raise RuntimeError(f"请先在 Antigravity 左栏 Projects 添加「{name}」，再重新发送。")
@@ -133,9 +133,8 @@ def match_antigravity(
 
     if found:
         spoken_name, target_path = found[0]
-    elif "项目" in spoken or "工程" in spoken:
-        raise RuntimeError("未识别反重力项目名称，未发送。")
     else:
+        # Generic “项目” without a registered name uses the launch folder, whose rules route projects.
         target_path = Path(home).resolve()
         spoken_name = target_path.name
 

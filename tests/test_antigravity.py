@@ -95,6 +95,15 @@ class ProjectAndRouteTests(unittest.TestCase):
         # Default launch folder when no project name is spoken.
         default_choice = match_antigravity("用 Antigravity 总结今天待办", ag, codex, self.vault)
         self.assertEqual((default_choice.project_id, default_choice.path), ("ag-obs", self.vault))
+        for phrase in ("谷歌助手问一下我的项目进展", "嗯，谷歌助手看看个站项目", "反重力检查这个工程",
+                       "小柒助手，问谷歌助手快乐8项目部署在哪", "反重力查看所有项目"):
+            generic = match_antigravity(phrase, ag, codex, self.vault)
+            self.assertEqual((generic.project_id, generic.path), ("ag-obs", self.vault), phrase)
+
+        ag_both = dict(ag, **{"小柒助手": ("ag-voice", self.voice)})
+        for phrase in ("谷歌助手检查小柒项目的路由", "小奇助手，让反重力查看小奇助手侧键"):
+            voice_choice = match_antigravity(phrase, ag_both, codex, self.vault)
+            self.assertEqual((voice_choice.project_id, voice_choice.path), ("ag-voice", self.voice), phrase)
 
     def test_rejects_conflicting_agents_or_projects_or_unregistered_folder(self):
         ag = antigravity_projects(self.pdir)
